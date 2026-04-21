@@ -598,3 +598,6 @@ DERPFEST_BUILD_TYPE := Community
 # Remove Packages
 PRODUCT_PACKAGES += \
     RemovePackages
+
+# ViPER4AndroidFX
+$(call inherit-product, packages/apps/ViPER4AndroidFX/config.mk)
