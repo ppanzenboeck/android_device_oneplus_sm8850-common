@@ -9,7 +9,7 @@
   },
   {
     "repository": "android_kernel_oneplus_sm8850",
-    "target_path": "kernel/platform/kernel-6.12/vendor/oneplus/sm8850"
+    "target_path": "kernel/platform/kernel-6.12/vendor/oneplus/kernel"
   },
   {
     "repository": "android_kernel_oneplus_sm8850-devicetrees",
