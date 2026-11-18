@@ -8,6 +8,10 @@ on init
     setprop vendor.media.system.build_codename 0
 
 on post-fs-data
+    # ViPER4Android AIDL shared-memory channel
+    mkdir /data/vendor/audiox 0777 audioserver audio
+    exec u:r:vendor_init:s0 -- /vendor/bin/sh /vendor/bin/init.v4a.sh
+
     # Audio HAL feedback
     chown media media /proc/mm_fb
 

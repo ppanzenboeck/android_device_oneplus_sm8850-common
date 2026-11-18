@@ -104,6 +104,7 @@ PRODUCT_PACKAGES += \
     libstream_ultrasound \
     libtinyalsav2 \
     libtinycompress \
+    libv4a_aidl \
     libvisualizeraidl \
     qti-audio-types-aidl-V1-ndk.vendor \
     qtiaudiohalvendorextn \
@@ -264,6 +265,7 @@ PRODUCT_PACKAGES += \
     init.kernel.post_boot-canoe_default_6_2.sh \
     init.kernel.post_boot-memory.sh \
     init.kernel.post_boot.sh \
+    init.v4a.sh \
     init.oplus.rc \
     init.qcom.early_boot.sh \
     init.qcom.post_boot.sh \
