@@ -279,11 +279,14 @@ class ViperEffect final : public EffectImpl {
                                                                     "badVendorParamSize");
         }
         auto* param = reinterpret_cast<effect_param_t*>(req.bytes.data());
-        VIPER_LOGD("setParameterSpecific: psize=%u vsize=%u", param->psize, param->vsize);
+        const int32_t obj = *reinterpret_cast<const int32_t*>(param->data);
         int32_t status = 0;
         uint32_t replySize = sizeof(status);
-        viper_.HandleCommand(EFFECT_CMD_SET_PARAM, static_cast<uint32_t>(req.bytes.size()),
-                             param, &replySize, &status);
+        const int32_t res = viper_.HandleCommand(
+                EFFECT_CMD_SET_PARAM, static_cast<uint32_t>(req.bytes.size()), param, &replySize,
+                &status);
+        VIPER_LOGI("setParameterSpecific: obj=0x%x psize=%u vsize=%u res=%d", obj, param->psize,
+                   param->vsize, res);
         return ndk::ScopedAStatus::ok();
     }
 
@@ -341,6 +344,8 @@ class ViperEffect final : public EffectImpl {
         const int32_t res = viper_.HandleCommand(EFFECT_CMD_GET_PARAM,
                                                  static_cast<uint32_t>(work.size()), param,
                                                  &replySize, param);
+        VIPER_LOGI("getParameterSpecific: obj=0x%x res=%d replySize=%u",
+                   *reinterpret_cast<const int32_t*>(reqParam->data), res, replySize);
         DefaultExtension resp;
         if (res != 0) {
             // Report the failure as a legacy status code inside the reply so
@@ -403,10 +408,17 @@ class ViperEffect final : public EffectImpl {
         audio_buffer_t outBuf;
         outBuf.frame_count = frames;
         outBuf.f32 = out;
-        if (viper_.Process(&inBuf, &outBuf) != 0) {
+        const int32_t res = viper_.Process(&inBuf, &outBuf);
+        // Temporary tracing: first call, then every 500th, plus every
+        // transition between bypassed and active processing.
+        if (processCalls_++ % 500 == 0 || res != lastProcessRes_) {
+            VIPER_LOGI("effectProcessImpl: calls=%u samples=%d res=%d", processCalls_, samples,
+                       res);
+            lastProcessRes_ = res;
+        }
+        if (res != 0) {
             // DSP bypassed (not enabled or config invalid): pass audio through.
             if (out != in) memcpy(out, in, static_cast<size_t>(count) * sizeof(float));
-            return {STATUS_OK, count, count};
         }
         return {STATUS_OK, count, count};
     }
@@ -414,6 +426,8 @@ class ViperEffect final : public EffectImpl {
   private:
     std::shared_ptr<ViperEffectContext> mContext GUARDED_BY(mImplMutex);
     ViperContext viper_;
+    uint32_t processCalls_ GUARDED_BY(mImplMutex) = 0;
+    int32_t lastProcessRes_ GUARDED_BY(mImplMutex) = 0;
 };
 
 }  // namespace aidl::android::hardware::audio::effect
