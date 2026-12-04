@@ -250,10 +250,6 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/permissions/privapp-permissions-hotword.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/privapp-permissions-hotword.xml
 
-# ViPER4Android priv-app permission allowlist (MODIFY_AUDIO_ROUTING)
-PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/configs/permissions/privapp-permissions-viper4android.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/privapp-permissions-viper4android.xml
-
 # HWUI
 TARGET_USES_VULKAN := true
 
@@ -602,9 +598,8 @@ DERPFEST_BUILD_TYPE := Official
 PRODUCT_PACKAGES += \
     RemovePackages
 
-# ViPER4Android
-PRODUCT_PACKAGES += \
-    ViPER4Android
+# ViPER4Android (APK self-registers via packages/apps/ViPER4Android/config.mk)
+$(call inherit-product-if-exists, packages/apps/ViPER4Android/config.mk)
 
 # GameBar Performance Overlay
 $(call inherit-product-if-exists, packages/apps/GameBar/gamebar.mk)
