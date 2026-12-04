@@ -40,7 +40,7 @@
 #include <utility>
 #include <vector>
 
-#include <compiler-rt/macro.h>
+#include <android-base/thread_annotations.h>
 
 #include <android/binder_auto_utils.h>
 #include <android/binder_ibinder.h>
@@ -51,7 +51,7 @@
 #include "ViperContext.h"
 #include "ViperEffectAidl.h"
 #include "log.h"
-#include "viper/ViPERParams.h"
+#include "ViPERParams.h"
 #include "viper/constants.h"
 
 #ifndef VERSION_NAME
@@ -63,6 +63,9 @@
 
 using viper::control::EffectStatus;
 using viper::control::ViperEffectHandle;
+using viper::control::EffectLockImpl;
+using viper::control::EffectUnlockImpl;
+using viper::control::EffectGetControlStatus;
 
 namespace {
 
@@ -174,7 +177,7 @@ void *onCreate(void* /*args*/) { return &ViperControlService::instance(); }
 
 void onDestroy(void */*context*/) {}
 
-binder_size_t onTransact(AIBinder */*binder*/, transaction_code_t code, const AParcel *in,
+binder_status_t onTransact(AIBinder */*binder*/, transaction_code_t code, const AParcel *in,
                          AParcel *out) {
     if (in == nullptr || out == nullptr) return EX_ILLEGAL_ARGUMENT;
     switch (code) {
@@ -185,7 +188,7 @@ binder_size_t onTransact(AIBinder */*binder*/, transaction_code_t code, const AP
                 return EX_NONE;
             }
             std::vector<uint8_t> payload;
-            if (AParcel_readVector(in, &payload) != EX_NONE || payload.empty()) {
+            if (ndk::AParcel_readVector(in, &payload) != EX_NONE || payload.empty()) {
                 AParcel_writeInt32(out, EX_ILLEGAL_ARGUMENT);
                 return EX_NONE;
             }
@@ -205,8 +208,8 @@ binder_size_t onTransact(AIBinder */*binder*/, transaction_code_t code, const AP
                 AParcel_writeInt64(out, static_cast<int64_t>(status.processed_frames));
                 AParcel_writeInt32(out, status.kernel_id);
                 AParcel_writeInt32(out, VERSION_CODE);
-                AParcel_writeString(out, std::string(VERSION_NAME));
-                AParcel_writeString(out, std::string(VIPER_ARCHITECTURE));
+                AParcel_writeString(out, VERSION_NAME, strlen(VERSION_NAME));
+                AParcel_writeString(out, VIPER_ARCHITECTURE, strlen(VIPER_ARCHITECTURE));
             }
             return EX_NONE;
         }
