@@ -7,24 +7,5 @@ soong_namespace {
 }
 
 // libv4a_aidl (ViPER4Android AIDL sound effect) is built from source in
-// viper4android/ - see that directory Android.bp.
-// Prebuilt ViPER4Android APK (likeslike/ViPER4Android-X 2.1.2, built with
-// ./gradlew assembleRelease; replace this file after each app update).
-// Installed as a priv-app so android.permission.MODIFY_AUDIO_ROUTING is
-// granted via configs/permissions/privapp-permissions-viper4android.xml -
-// the trigger that makes audioserver instantiate our vendor DSP effect.
-android_app_import {
-    name: "ViPER4Android",
-    apk: "prebuilt/app/ViPER4Android/ViPER4Android.apk",
-    product_specific: true,
-    privileged: true,
-    presigned: true,
-    preprocessed: true,
-    optional_uses_libs: [
-        "androidx.window.extensions",
-        "androidx.window.sidecar",
-    ],
-    dex_preopt: {
-        enabled: false,
-    },
-}
+// viper4android/ - see that directory Android.bp. The ViPER4Android APK is
+// self-registered by packages/apps/ViPER4Android/config.mk (common.mk).
