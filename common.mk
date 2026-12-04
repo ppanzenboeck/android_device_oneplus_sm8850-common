@@ -432,7 +432,14 @@ endif
 # Sensors
 PRODUCT_PACKAGES += \
     android.hardware.sensors-service.oplus-multihal \
-    sensors.dynamic_sensor_hal
+    sensors.dynamic_sensor_hal \
+    sensors.fusionlight
+
+# FusionLight ALS correction profiles, named after the main display panel id and
+# the fusion sensor module id resolved at runtime by IDisplayPanelFeature.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/fusionlight_profile/fusionlight_Main_1_A.json:$(TARGET_COPY_OUT_ODM)/etc/fusionlight_profile/fusionlight_Main_1_A.json \
+    $(LOCAL_PATH)/configs/fusionlight_profile/fusionlight_Main_2_A.json:$(TARGET_COPY_OUT_ODM)/etc/fusionlight_profile/fusionlight_Main_2_A.json
 
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.sensor.accelerometer.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.accelerometer.xml \
