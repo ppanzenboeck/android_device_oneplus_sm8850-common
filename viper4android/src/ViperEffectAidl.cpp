@@ -56,7 +56,10 @@
 #include "effect-impl/EffectTypes.h"
 
 #include "ViperContext.h"
+#include "ViperControlService.h"
+#include "ViperEffectAidl.h"
 #include "log.h"
+#include "viper/ViPERParams.h"
 #include "viper/constants.h"
 
 using aidl::android::hardware::audio::effect::DefaultExtension;
@@ -105,6 +108,33 @@ std::vector<const void*>& liveContexts() {
 }
 
 inline uint32_t paddedPSize(uint32_t psize) { return (psize + 3u) & ~3u; }
+
+// GET parameter ids mirrored from ViperContext.cpp (private constants),
+// used by the viper.control status snapshot below.
+constexpr int32_t kGetEnabled = 1;
+constexpr int32_t kGetProcessedFrames = 3;
+constexpr int32_t kGetSamplingRate = 4;
+constexpr int32_t kGetConvolutionKernelId = 5;
+
+// Ask the DSP context for one small GET parameter; HandleCommand answers with
+// the raw value placed after the padded cmd, mirroring the legacy HAL.
+template <typename T>
+bool QueryGetParam(ViperContext& viper, int32_t what, T* out) {
+    std::vector<uint8_t> buf(sizeof(effect_param_t) + sizeof(int32_t) + sizeof(T), 0);
+    auto* ep = reinterpret_cast<effect_param_t*>(buf.data());
+    ep->psize = sizeof(int32_t);
+    ep->vsize = 0;
+    *reinterpret_cast<int32_t*>(ep->data) = what;
+    uint32_t replySize = static_cast<uint32_t>(buf.size());
+    if (viper.HandleCommand(EFFECT_CMD_GET_PARAM, static_cast<uint32_t>(buf.size()), ep,
+                            &replySize, ep) != 0) {
+        return false;
+    }
+    const uint32_t offset = ((ep->psize + 3u) / 4u) * 4u;
+    if (ep->vsize < sizeof(T) || offset + sizeof(T) > buf.size()) return false;
+    memcpy(out, ep->data + offset, sizeof(T));
+    return true;
+}
 
 }  // namespace
 
@@ -239,8 +269,18 @@ class ViperEffect final : public EffectImpl {
   public:
     static constexpr uint32_t kMaxParamBytes = 1u << 20;
 
-    ViperEffect() = default;
-    ~ViperEffect() override { cleanUp(); }
+    ViperEffect() { viper::control::AddEffect(this); }
+    ~ViperEffect() override {
+        viper::control::RemoveEffect(this);
+        cleanUp();
+    }
+
+    ViperContext& viperContext() { return viper_; }
+
+    // Serialization bridge for the viper.control service: DSP reads from the
+    // binder thread must hold the same mutex as process() and commands.
+    void lockImpl() { mImplMutex.lock(); }
+    void unlockImpl() { mImplMutex.unlock(); }
 
     ndk::ScopedAStatus getDescriptor(Descriptor* _aidl_return) override {
         *_aidl_return = viperDescriptor();
@@ -385,6 +425,10 @@ class ViperEffect final : public EffectImpl {
         ctx->init();
         ctx->applyConfig();
         mContext = ctx;
+        // Parameters dispatched before this instance existed (the app pushes
+        // its full state before creating session effects) arrive via the
+        // queued master snapshot on the next audio callback.
+        viper::control::ApplyMasterSnapshot(this);
         return ctx;
     }
 
@@ -397,6 +441,9 @@ class ViperEffect final : public EffectImpl {
 
     IEffect::Status effectProcessImpl(float* in, float* out, int samples)
             REQUIRES(mImplMutex) override {
+        // Apply queued viper.control parameters on the audio thread: the DSP
+        // is not thread-safe, so the binder thread only ever enqueues.
+        DrainControlParams();
         const int32_t count = samples > 0 ? static_cast<int32_t>(samples) : 0;
         if (samples <= 0 || !mContext) {
             return {STATUS_OK, count, count};
@@ -424,13 +471,68 @@ class ViperEffect final : public EffectImpl {
     }
 
   private:
+    void DrainControlParams() {
+        std::vector<std::vector<uint8_t>> pending;
+        if (viper::control::TakePendingParams(&pending) == 0) return;
+        uint32_t applied = 0;
+        for (auto& blob : pending) {
+            int32_t status = 0;
+            uint32_t replySize = sizeof(status);
+            if (viper_.HandleCommand(EFFECT_CMD_SET_PARAM,
+                                     static_cast<uint32_t>(blob.size()), blob.data(), &replySize,
+                                     &status) == 0 &&
+                status == 0) {
+                applied++;
+            }
+        }
+        if (controlDrains_++ % 64 == 0 || applied < pending.size()) {
+            VIPER_LOGI("control: drained=%zu applied=%u", pending.size(), applied);
+        }
+    }
+
     std::shared_ptr<ViperEffectContext> mContext GUARDED_BY(mImplMutex);
     ViperContext viper_;
     uint32_t processCalls_ GUARDED_BY(mImplMutex) = 0;
     int32_t lastProcessRes_ GUARDED_BY(mImplMutex) = 0;
+    uint32_t controlDrains_ GUARDED_BY(mImplMutex) = 0;
 };
 
 }  // namespace aidl::android::hardware::audio::effect
+
+// --- viper.control bridges (declared in ViperEffectAidl.h) ------------------
+
+namespace viper::control {
+
+ViperContext& EffectViperContext(aidl::android::hardware::audio::effect::ViperEffect* effect) {
+    return effect->viperContext();
+}
+
+void EffectLockImpl(aidl::android::hardware::audio::effect::ViperEffect* effect) {
+    effect->lockImpl();
+}
+
+void EffectUnlockImpl(aidl::android::hardware::audio::effect::ViperEffect* effect) {
+    effect->unlockImpl();
+}
+
+void EffectGetControlStatus(aidl::android::hardware::audio::effect::ViperEffect* effect,
+                            EffectStatus* status) {
+    auto& viper = effect->viperContext();
+    int32_t enabled = 0;
+    uint32_t rate = 0;
+    uint64_t frames = 0;
+    int32_t kernel = 0;
+    QueryGetParam(viper, kGetEnabled, &enabled);
+    QueryGetParam(viper, kGetSamplingRate, &rate);
+    QueryGetParam(viper, kGetProcessedFrames, &frames);
+    QueryGetParam(viper, kGetConvolutionKernelId, &kernel);
+    status->enabled = enabled != 0;
+    status->sample_rate = rate;
+    status->processed_frames = frames;
+    status->kernel_id = kernel;
+}
+
+}  // namespace viper::control
 
 // Factory entry points dlsym'd by the effect HAL from libv4a_aidl.so.
 extern "C" __attribute__((visibility("default"))) binder_exception_t createEffect(
