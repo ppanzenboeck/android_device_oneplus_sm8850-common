@@ -46,6 +46,8 @@
 #include <aidl/android/hardware/audio/effect/VendorExtension.h>
 #include <aidl/android/media/audio/common/AudioUuid.h>
 
+#include <system/audio_effects/effect_uuid.h>
+
 #include <android-base/macros.h>
 #include <fmq/AidlMessageQueue.h>
 
@@ -64,6 +66,9 @@ using aidl::android::hardware::audio::effect::IEffect;
 using aidl::android::hardware::audio::effect::Parameter;
 using aidl::android::hardware::audio::effect::RetCode;
 using aidl::android::hardware::audio::effect::VendorExtension;
+using aidl::android::hardware::audio::effect::kEffectTypeUuidDynamicsProcessing;
+using aidl::android::hardware::audio::effect::stringToUuid;
+using aidl::android::media::audio::common::AudioChannelLayout;
 using aidl::android::media::audio::common::AudioUuid;
 
 namespace {
@@ -75,15 +80,13 @@ AudioUuid viperImplUuid() {
     uuid.timeMid = 0x8536;
     uuid.timeHiAndVersion = 0x4744;
     uuid.clockSeq = 0xa6a3;
-    uuid.node = std::array<int8_t, 6>{0x57, 0x31, static_cast<int8_t>(0x97), 0x0e, 0x64,
-                                      0x0f};
+    uuid.node = std::vector<uint8_t>{0x57, 0x31, 0x97, 0x0e, 0x64, 0x0f};
     return uuid;
 }
 
 Descriptor viperDescriptor() {
     Descriptor desc;
-    desc.common.id.type =
-            aidl::android::hardware::audio::effect::getEffectTypeUuidDynamicsProcessing();
+    desc.common.id.type = stringToUuid(kEffectTypeUuidDynamicsProcessing);
     desc.common.id.uuid = viperImplUuid();
     desc.common.name = VIPER_NAME;
     desc.common.implementor = VIPER_AUTHORS;
@@ -111,8 +114,8 @@ class ViperEffect;
 
 class ViperEffectContext final : public EffectContext {
   public:
-    ViperEffectContext(size_t statusDepth, const Parameter::Common& common)
-        : EffectContext(statusDepth, common) {
+    ViperEffectContext(size_t statusDepth, const Parameter::Common& common, ViperContext& viper)
+        : EffectContext(statusDepth, common), viper_(viper) {
         liveContexts().push_back(this);
         VIPER_LOGI("AIDL effect context created");
     }
@@ -175,10 +178,36 @@ class ViperEffectContext final : public EffectContext {
 
     RetCode applyConfig() {
         const Parameter::Common common = getCommon();
+        // AudioChannelLayout is a union in this AIDL version; ViPER only
+        // accepts the legacy-style masks carried by the mask branches.
+        const AudioChannelLayout& channelMask = common.input.base.channelMask;
+        uint32_t channels = 0;
+        switch (channelMask.getTag()) {
+            case AudioChannelLayout::Tag::layoutMask:
+                channels = static_cast<uint32_t>(
+                        channelMask.get<AudioChannelLayout::Tag::layoutMask>());
+                break;
+            case AudioChannelLayout::Tag::indexMask:
+                channels = static_cast<uint32_t>(
+                        channelMask.get<AudioChannelLayout::Tag::indexMask>());
+                break;
+            case AudioChannelLayout::Tag::voiceMask:
+                channels = static_cast<uint32_t>(
+                        channelMask.get<AudioChannelLayout::Tag::voiceMask>());
+                break;
+            case AudioChannelLayout::Tag::acnMask:
+                channels = static_cast<uint32_t>(
+                        channelMask.get<AudioChannelLayout::Tag::acnMask>());
+                break;
+            default:
+                VIPER_LOGE("applyConfig: unsupported channel layout tag %d",
+                           static_cast<int>(channelMask.getTag()));
+                return RetCode::ERROR_ILLEGAL_PARAMETER;
+        }
         effect_config_t cfg;
         memset(&cfg, 0, sizeof(cfg));
         cfg.input_cfg.sampling_rate = static_cast<uint32_t>(common.input.base.sampleRate);
-        cfg.input_cfg.channels = static_cast<uint32_t>(common.input.base.channelMask.value);
+        cfg.input_cfg.channels = channels;
         cfg.input_cfg.format = AUDIO_FORMAT_PCM_FLOAT;
         cfg.input_cfg.access_mode = EFFECT_BUFFER_ACCESS_WRITE;
         cfg.input_cfg.mask = EFFECT_CONFIG_BUFFER | EFFECT_CONFIG_SMP_RATE |
@@ -195,12 +224,15 @@ class ViperEffectContext final : public EffectContext {
             VIPER_LOGE("applyConfig: SET_CONFIG rejected (res=%d)", res);
             return RetCode::ERROR_ILLEGAL_PARAMETER;
         }
-        VIPER_LOGI("applyConfig: rate=%u channels=0x%x frames=%u", cfg.input_cfg.sampling_rate,
+        VIPER_LOGI("applyConfig: rate=%u channels=0x%x frames=%zu", cfg.input_cfg.sampling_rate,
                    cfg.input_cfg.channels, cfg.input_cfg.buffer.frame_count);
         return RetCode::SUCCESS;
     }
 
-    ViperContext viper_;
+    // The single DSP context, owned by the owning ViperEffect instance:
+    // parameter commands and the process loop reach the very instance that
+    // enable/config/reset are applied to.
+    ViperContext& viper_;
 };
 
 class ViperEffect final : public EffectImpl {
@@ -217,22 +249,29 @@ class ViperEffect final : public EffectImpl {
 
     ndk::ScopedAStatus setParameterSpecific(const Parameter::Specific& specific)
             REQUIRES(mImplMutex) override {
-        std::optional<VendorExtension> vendor;
+        // DynamicsProcessing is itself a union in this AIDL version; ViPER
+        // parameters only ever arrive through its vendor branch.
+        const VendorExtension* vendor = nullptr;
         if (Parameter::Specific::dynamicsProcessing == specific.getTag()) {
-            vendor = specific.get<Parameter::Specific::dynamicsProcessing>().vendor;
+            const auto& dp = specific.get<Parameter::Specific::dynamicsProcessing>();
+            if (DynamicsProcessing::vendor == dp.getTag()) {
+                vendor = &dp.get<DynamicsProcessing::vendor>();
+            } else {
+                return ndk::ScopedAStatus::ok();  // native DP struct param: not ours
+            }
         } else if (Parameter::Specific::vendorEffect == specific.getTag()) {
-            vendor = specific.get<Parameter::Specific::vendorEffect>();
+            vendor = &specific.get<Parameter::Specific::vendorEffect>();
         } else {
             return ndk::ScopedAStatus::ok();
         }
-        if (!vendor.has_value()) return ndk::ScopedAStatus::ok();
 
-        DefaultExtension req;
-        if (STATUS_OK != vendor->extension.getParcelable(&req)) {
+        std::optional<DefaultExtension> reqOpt;
+        if (STATUS_OK != vendor->extension.getParcelable(&reqOpt) || !reqOpt.has_value()) {
             VIPER_LOGE("setParameterSpecific: invalid DefaultExtension");
             return ndk::ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
                                                                     "invalidVendorExtension");
         }
+        DefaultExtension& req = *reqOpt;
         if (req.bytes.size() < sizeof(effect_param_t) ||
             req.bytes.size() > kMaxParamBytes) {
             VIPER_LOGE("setParameterSpecific: bad byte count %zu", req.bytes.size());
@@ -251,28 +290,29 @@ class ViperEffect final : public EffectImpl {
     ndk::ScopedAStatus getParameterSpecific(const Parameter::Id& id,
                                             Parameter::Specific* specific)
             REQUIRES(mImplMutex) override {
-        std::optional<VendorExtension> vendor;
+        const VendorExtension* vendor = nullptr;
         if (Parameter::Id::dynamicsProcessingTag == id.getTag()) {
             const auto& tag = id.get<Parameter::Id::dynamicsProcessingTag>();
             if (DynamicsProcessing::Id::vendorExtensionTag == tag.getTag()) {
-                vendor = tag.get<DynamicsProcessing::Id::vendorExtensionTag>();
+                vendor = &tag.get<DynamicsProcessing::Id::vendorExtensionTag>();
             }
         } else if (Parameter::Id::vendorEffectTag == id.getTag()) {
-            vendor = id.get<Parameter::Id::vendorEffectTag>();
+            vendor = &id.get<Parameter::Id::vendorEffectTag>();
         } else {
             return ndk::ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
                                                                     "unsupportedIdTag");
         }
-        if (!vendor.has_value()) {
+        if (vendor == nullptr) {
             return ndk::ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
                                                                     "emptyVendorExtension");
         }
 
-        DefaultExtension req;
-        if (STATUS_OK != vendor->extension.getParcelable(&req)) {
+        std::optional<DefaultExtension> reqOpt;
+        if (STATUS_OK != vendor->extension.getParcelable(&reqOpt) || !reqOpt.has_value()) {
             return ndk::ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
                                                                     "invalidVendorExtension");
         }
+        const DefaultExtension& req = *reqOpt;
         if (req.bytes.size() < sizeof(effect_param_t) ||
             req.bytes.size() > kMaxParamBytes) {
             return ndk::ScopedAStatus::fromExceptionCodeWithMessage(EX_ILLEGAL_ARGUMENT,
@@ -336,7 +376,7 @@ class ViperEffect final : public EffectImpl {
 
     std::shared_ptr<EffectContext> createContext(const Parameter::Common& common)
             REQUIRES(mImplMutex) override {
-        auto ctx = std::make_shared<ViperEffectContext>(1 /* statusMqDepth */, common);
+        auto ctx = std::make_shared<ViperEffectContext>(1 /* statusMqDepth */, common, viper_);
         ctx->init();
         ctx->applyConfig();
         mContext = ctx;
@@ -352,12 +392,11 @@ class ViperEffect final : public EffectImpl {
 
     IEffect::Status effectProcessImpl(float* in, float* out, int samples)
             REQUIRES(mImplMutex) override {
+        const int32_t count = samples > 0 ? static_cast<int32_t>(samples) : 0;
         if (samples <= 0 || !mContext) {
-            return {STATUS_OK, static_cast<size_t>(samples > 0 ? samples : 0),
-                    static_cast<size_t>(samples > 0 ? samples : 0)};
+            return {STATUS_OK, count, count};
         }
-        const size_t count = static_cast<size_t>(samples);
-        const size_t frames = count / 2;
+        const size_t frames = static_cast<size_t>(count) / 2;
         audio_buffer_t inBuf;
         inBuf.frame_count = frames;
         inBuf.f32 = in;
@@ -366,7 +405,7 @@ class ViperEffect final : public EffectImpl {
         outBuf.f32 = out;
         if (viper_.Process(&inBuf, &outBuf) != 0) {
             // DSP bypassed (not enabled or config invalid): pass audio through.
-            if (out != in) memcpy(out, in, count * sizeof(float));
+            if (out != in) memcpy(out, in, static_cast<size_t>(count) * sizeof(float));
             return {STATUS_OK, count, count};
         }
         return {STATUS_OK, count, count};
@@ -392,9 +431,8 @@ extern "C" __attribute__((visibility("default"))) binder_exception_t createEffec
     }
     *instanceSpp = ndk::SharedRefBase::make<
             aidl::android::hardware::audio::effect::ViperEffect>();
-    VIPER_LOGI("createEffect: ViPER4Android AIDL v" VERSION_NAME " (" VERSION_CODE
-               ") instance %p created",
-               instanceSpp->get());
+    VIPER_LOGI("createEffect: ViPER4Android AIDL v%s (%d) instance %p created", VERSION_NAME,
+               VERSION_CODE, instanceSpp->get());
     return EX_NONE;
 }
 
