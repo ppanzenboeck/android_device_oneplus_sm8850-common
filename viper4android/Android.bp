@@ -114,7 +114,10 @@ cc_library_shared {
     vendor: true,
     relative_install_path: "soundfx",
     compile_multilib: "64",
-    cpp_std: "c++17",
+    // C++20 required: the AOSP effect-impl headers (Utils.h,
+    // aidl_effects_utils.h -> template_utils.h/elementwise_op.h) use
+    // concepts, std::ranges and string_view::starts_with.
+    cpp_std: "c++20",
     rtti: false,
     srcs: [
         "src/ViPER4Android.cpp",
