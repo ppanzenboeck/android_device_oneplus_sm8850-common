@@ -122,6 +122,7 @@ cc_library_shared {
     srcs: [
         "src/ViPER4Android.cpp",
         "src/ViperContext.cpp",
+        "src/ViperControlService.cpp",
         "src/ViperEffectAidl.cpp",
     ],
     local_include_dirs: [
