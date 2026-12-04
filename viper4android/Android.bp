@@ -79,6 +79,9 @@ cc_library_static {
         "dsp",
         "dsp/include",
     ],
+    header_libs: [
+        "liblog_headers",
+    ],
     cflags: [
         "-O3",
         "-DNDEBUG",
@@ -115,6 +118,9 @@ cc_library_shared {
     ],
     static_libs: [
         "libviperdsp",
+    ],
+    header_libs: [
+        "liblog_headers",
     ],
     shared_libs: [
         "liblog",
