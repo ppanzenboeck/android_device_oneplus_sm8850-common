@@ -325,8 +325,9 @@ class ViperEffect final : public EffectImpl {
         const int32_t res = viper_.HandleCommand(
                 EFFECT_CMD_SET_PARAM, static_cast<uint32_t>(req.bytes.size()), param, &replySize,
                 &status);
-        VIPER_LOGI("setParameterSpecific: obj=0x%x psize=%u vsize=%u res=%d", obj, param->psize,
-                   param->vsize, res);
+        if (res != 0) {
+            VIPER_LOGE("setParameterSpecific: obj=0x%x rejected (res=%d)", obj, res);
+        }
         return ndk::ScopedAStatus::ok();
     }
 
@@ -384,8 +385,10 @@ class ViperEffect final : public EffectImpl {
         const int32_t res = viper_.HandleCommand(EFFECT_CMD_GET_PARAM,
                                                  static_cast<uint32_t>(work.size()), param,
                                                  &replySize, param);
-        VIPER_LOGI("getParameterSpecific: obj=0x%x res=%d replySize=%u",
-                   *reinterpret_cast<const int32_t*>(reqParam->data), res, replySize);
+        if (res != 0) {
+            VIPER_LOGD("getParameterSpecific: obj=0x%x miss (res=%d)",
+                       *reinterpret_cast<const int32_t*>(reqParam->data), res);
+        }
         DefaultExtension resp;
         if (res != 0) {
             // Report the failure as a legacy status code inside the reply so
@@ -456,7 +459,7 @@ class ViperEffect final : public EffectImpl {
         outBuf.frame_count = frames;
         outBuf.f32 = out;
         const int32_t res = viper_.Process(&inBuf, &outBuf);
-        // Temporary tracing: first call, then every 500th, plus every
+        // Sparse liveness trace: first call, then every 500th, plus every
         // transition between bypassed and active processing.
         if (processCalls_++ % 500 == 0 || res != lastProcessRes_) {
             VIPER_LOGI("effectProcessImpl: calls=%u samples=%d res=%d", processCalls_, samples,
