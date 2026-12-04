@@ -99,10 +99,18 @@ cc_library_static {
 }
 
 // AIDL effect library loaded by audio_effects_config.xml
-// (<library name="v4a_aidl" path="libv4a_aidl.so" />).
+// (<library name="v4a_aidl" path="libv4a_aidl.so"/>). The effect HAL factory
+// dlsyms createEffect/queryEffect/destroyEffect; the first two are provided by
+// src/ViperEffectAidl.cpp and destroyEffect is re-exported from the AOSP
+// libaudioeffectaidlcommon static library (EffectImpl.cpp), so no
+// --exclude-libs linker flag may hide it. The legacy AELI wrapper
+// (src/ViPER4Android.cpp) is kept for reference but unused by the AIDL HAL.
 cc_library_shared {
     name: "libv4a_aidl",
     owner: "oneplus",
+    defaults: [
+        "aidlaudioeffectservice_defaults",
+    ],
     vendor: true,
     relative_install_path: "soundfx",
     compile_multilib: "64",
@@ -111,6 +119,7 @@ cc_library_shared {
     srcs: [
         "src/ViPER4Android.cpp",
         "src/ViperContext.cpp",
+        "src/ViperEffectAidl.cpp",
     ],
     local_include_dirs: [
         "src",
@@ -143,7 +152,6 @@ cc_library_shared {
     ],
     ldflags: [
         "-Wl,--gc-sections",
-        "-Wl,--exclude-libs,ALL",
     ],
     strip: {
         all: true,
