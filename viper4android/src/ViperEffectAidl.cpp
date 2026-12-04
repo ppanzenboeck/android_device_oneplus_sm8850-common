@@ -59,7 +59,7 @@
 #include "ViperControlService.h"
 #include "ViperEffectAidl.h"
 #include "log.h"
-#include "viper/ViPERParams.h"
+#include "ViPERParams.h"
 #include "viper/constants.h"
 
 using aidl::android::hardware::audio::effect::DefaultExtension;
@@ -279,8 +279,8 @@ class ViperEffect final : public EffectImpl {
 
     // Serialization bridge for the viper.control service: DSP reads from the
     // binder thread must hold the same mutex as process() and commands.
-    void lockImpl() { mImplMutex.lock(); }
-    void unlockImpl() { mImplMutex.unlock(); }
+    void lockImpl() EXCLUSIVE_LOCK_FUNCTION(mImplMutex) { mImplMutex.lock(); }
+    void unlockImpl() UNLOCK_FUNCTION(mImplMutex) { mImplMutex.unlock(); }
 
     ndk::ScopedAStatus getDescriptor(Descriptor* _aidl_return) override {
         *_aidl_return = viperDescriptor();
@@ -471,7 +471,7 @@ class ViperEffect final : public EffectImpl {
     }
 
   private:
-    void DrainControlParams() {
+    void DrainControlParams() REQUIRES(mImplMutex) {
         std::vector<std::vector<uint8_t>> pending;
         if (viper::control::TakePendingParams(&pending) == 0) return;
         uint32_t applied = 0;
@@ -507,6 +507,12 @@ ViperContext& EffectViperContext(aidl::android::hardware::audio::effect::ViperEf
     return effect->viperContext();
 }
 
+// Deliberately un-annotated wrappers: the real capability (mImplMutex) lives
+// inside ViperEffect, and the lock/unlock pairing spans two functions, so the
+// analysis would flag unbalanced acquire/release here. lockImpl()/unlockImpl()
+// carry the actual annotations.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wthread-safety-analysis"
 void EffectLockImpl(aidl::android::hardware::audio::effect::ViperEffect* effect) {
     effect->lockImpl();
 }
@@ -514,6 +520,7 @@ void EffectLockImpl(aidl::android::hardware::audio::effect::ViperEffect* effect)
 void EffectUnlockImpl(aidl::android::hardware::audio::effect::ViperEffect* effect) {
     effect->unlockImpl();
 }
+#pragma clang diagnostic pop
 
 void EffectGetControlStatus(aidl::android::hardware::audio::effect::ViperEffect* effect,
                             EffectStatus* status) {
