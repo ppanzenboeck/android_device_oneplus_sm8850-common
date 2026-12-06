@@ -104,7 +104,6 @@ PRODUCT_PACKAGES += \
     libstream_ultrasound \
     libtinyalsav2 \
     libtinycompress \
-    libv4a_aidl \
     libvisualizeraidl \
     qti-audio-types-aidl-V1-ndk.vendor \
     qtiaudiohalvendorextn \
@@ -266,7 +265,6 @@ PRODUCT_PACKAGES += \
     init.kernel.post_boot-canoe_default_6_2.sh \
     init.kernel.post_boot-memory.sh \
     init.kernel.post_boot.sh \
-    init.v4a.sh \
     init.oplus.rc \
     init.qcom.early_boot.sh \
     init.qcom.post_boot.sh \
@@ -604,9 +602,6 @@ DERPFEST_BUILD_TYPE := Official
 # Remove Packages
 PRODUCT_PACKAGES += \
     RemovePackages
-
-# ViPER4Android (APK self-registers via packages/apps/ViPER4Android/config.mk)
-$(call inherit-product-if-exists, packages/apps/ViPER4Android/config.mk)
 
 # GameBar Performance Overlay
 $(call inherit-product-if-exists, packages/apps/GameBar/gamebar.mk)
