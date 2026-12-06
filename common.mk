@@ -603,6 +603,9 @@ DERPFEST_BUILD_TYPE := Official
 PRODUCT_PACKAGES += \
     RemovePackages
 
+# ViPER4Android (APK, DSP and linker config self-register via config.mk)
+$(call inherit-product-if-exists, packages/apps/ViPER4Android/config.mk)
+
 # GameBar Performance Overlay
 $(call inherit-product-if-exists, packages/apps/GameBar/gamebar.mk)
 
