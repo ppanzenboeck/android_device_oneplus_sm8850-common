@@ -598,6 +598,7 @@ $(call inherit-product, vendor/oneplus/sm8850-common/sm8850-common-vendor.mk)
 
 # Derp Build Type
 DERPFEST_BUILD_TYPE := Official
+TARGET_SUPPORTS_NOTIFICATION_SUMMARIES := true
 
 # Remove Packages
 PRODUCT_PACKAGES += \
